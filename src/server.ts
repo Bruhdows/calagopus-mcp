@@ -4,7 +4,7 @@ import type { Config } from './config.js';
 import type { OpenApiSpec } from './spec.js';
 import { generateTools, type ToolDef } from './toolgen.js';
 import { callPanel, extractErrorMessage } from './client.js';
-import { connectConsole, disconnectConsole, tailConsole } from './console.js';
+import { connectConsole, disconnectConsole, tailConsole, waitForLine } from './console.js';
 
 const CONSOLE_TOOLS = [
   {
@@ -43,6 +43,23 @@ const CONSOLE_TOOLS = [
       required: ['server'],
     },
   },
+  {
+    name: 'console_wait_for',
+    description:
+      'Block until a console line matching "pattern" appears, or the timeout passes (requires console_connect first). Only lines that arrive after the call count, so it is safe to call right after power_action restart. Returns the matching line with a few lines of context, or matched:false on timeout — check that, silence is not success. Default timeout 90s: MCP clients cut a call after ~2 minutes, so keep it under that and call again to wait longer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        server: { type: 'string', format: 'uuid', description: 'The server ID' },
+        pattern: {
+          type: 'string',
+          description: 'Line to wait for (regex if valid, else a case-insensitive substring), e.g. "Done \\(|Failed to enable" — include failure lines too, or a crash looks like a slow boot',
+        },
+        timeout_seconds: { type: 'integer', description: 'Give up after this many seconds (default 90, max 110)', default: 90 },
+      },
+      required: ['server', 'pattern'],
+    },
+  },
 ] as const;
 
 const MAX_RESULT_CHARS = 20_000;
@@ -79,7 +96,7 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
         })),
         ...CONSOLE_TOOLS.map((t) => ({
           ...t,
-          annotations: { readOnlyHint: t.name === 'console_tail', destructiveHint: false, idempotentHint: false, openWorldHint: false },
+          annotations: { readOnlyHint: t.name === 'console_tail' || t.name === 'console_wait_for', destructiveHint: false, idempotentHint: false, openWorldHint: false },
         })),
       ],
     };
@@ -108,6 +125,18 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
           );
         }
         return textResult(JSON.stringify({ connected: r.connected, status: r.status, lines: r.lines }));
+      }
+
+      if (name === 'console_wait_for') {
+        const timeout = Math.min(Math.max(Number(args.timeout_seconds) || 90, 1), 110);
+        const r = await waitForLine(args.server, String(args.pattern), timeout);
+        if (!r.connected && !r.matched) {
+          return textResult(
+            'Not connected to this server\'s console (or the server is offline). Call console_connect first.',
+            true,
+          );
+        }
+        return textResult(JSON.stringify(r));
       }
 
       const tool = toolsByName.get(name);

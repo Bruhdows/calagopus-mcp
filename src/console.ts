@@ -143,3 +143,44 @@ export function tailConsole(
     lines: filterLines(conn.buffer, filter).slice(-lines),
   };
 }
+
+/** Blocks until a line matching `pattern` arrives (only lines newer than the call, so a
+ * stale "Done" from the previous boot never satisfies a wait across a restart), or the
+ * timeout passes. Returns the match with a few lines of context. Same matching rule as
+ * filterLines. */
+export async function waitForLine(
+  serverId: string,
+  pattern: string,
+  timeoutSeconds: number,
+  contextLines = 3,
+): Promise<{ connected: boolean; matched: boolean; line: string | null; context: string[]; waitedSeconds: number }> {
+  const conn = connections.get(serverId);
+  if (!conn) return { connected: false, matched: false, line: null, context: [], waitedSeconds: 0 };
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutSeconds * 1000;
+  let cursor = conn.buffer.length;
+  while (Date.now() < deadline) {
+    // Buffer trimming can shrink the array under us; clamp rather than miss lines.
+    if (cursor > conn.buffer.length) cursor = conn.buffer.length;
+    for (let i = cursor; i < conn.buffer.length; i++) {
+      if (filterLines([conn.buffer[i]], pattern).length > 0) {
+        return {
+          connected: true,
+          matched: true,
+          line: conn.buffer[i],
+          context: conn.buffer.slice(Math.max(0, i - contextLines), i + 1),
+          waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+        };
+      }
+    }
+    cursor = conn.buffer.length;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return {
+    connected: conn.ws.readyState === WebSocket.OPEN,
+    matched: false,
+    line: null,
+    context: conn.buffer.slice(-contextLines),
+    waitedSeconds: timeoutSeconds,
+  };
+}

@@ -51,7 +51,7 @@ tool-by-tool later.
 ```json
 {
   "mcpServers": {
-    "calagopus": {
+    "cal": {
       "command": "node",
       "args": ["/absolute/path/to/calagopus-mcp/dist/index.js"],
       "env": {
@@ -73,7 +73,7 @@ PANEL_URL=http://your-panel.example.com:8000 PANEL_API_KEY=your-key-here MCP_TRA
 ```json
 {
   "mcpServers": {
-    "calagopus": {
+    "cal": {
       "url": "http://localhost:8765/mcp"
     }
   }
@@ -91,7 +91,7 @@ panel's exact count may differ slightly by version.
 |---|---|---|
 | `server_*` | 25 | list/get/delete servers, server groups, node resource views, settings (rename, timezone, auto-kill/auto-start, install lock/cancel), mounts |
 | `power_*` | 1 | `power_action`, start/stop/restart/kill (destructive) |
-| `console_*` | 5 | `console_send_command`, `console_get_websocket` (raw), `console_connect`, `console_tail`, `console_disconnect` |
+| `console_*` | 6 | `console_send_command`, `console_get_websocket` (raw), `console_connect`, `console_tail`, `console_wait_for`, `console_disconnect` |
 | `files_*` | 23 | list, read, write, rename, delete, compress/decompress, search, upload/download URLs, revisions, pull-from-URL, sqlite queries |
 | `backups_*` | 16 | list/create/get/delete, download, restore, backup groups |
 | `databases_*` | 60 | databases, database instances, rotate password, the SQL row/table/schema explorer |
@@ -143,6 +143,11 @@ The live console is a websocket, gated by `control.console` (send) and
 - `console_connect` negotiates and opens the websocket for a server, buffering its
   output in-process (up to 1000 lines).
 - `console_tail` reads from that buffer (`lines`, `filter`).
+- `console_wait_for` blocks until a line matching `pattern` arrives or `timeout_seconds`
+  (default 90, max 110 — MCP clients cut calls at about two minutes) passes. Only lines
+  newer than the call count, so `power_action restart` followed by
+  `console_wait_for(pattern: "Done \\(|Failed to enable")` is a proper boot check.
+  `matched: false` means timeout, not success.
 - `console_disconnect` closes it.
 
 Commands are sent over plain REST (`console_send_command`, i.e. `POST .../command`), not

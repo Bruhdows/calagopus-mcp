@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterLines, tailConsole } from '../src/console.js';
+import { filterLines, tailConsole, waitForLine } from '../src/console.js';
 
 describe('filterLines', () => {
   const lines = ['[INFO] server started', '[ERROR] boom', '[WARN] low memory', '[INFO] player joined'];
@@ -27,5 +27,13 @@ describe('tailConsole', () => {
     const r = tailConsole('unknown-server-id');
     expect(r.connected).toBe(false);
     expect(r.lines).toEqual([]);
+  });
+});
+
+describe('waitForLine', () => {
+  it('returns not-connected immediately when never connected', async () => {
+    const r = await waitForLine('unknown-server-id', 'Done', 5);
+    expect(r.connected).toBe(false);
+    expect(r.matched).toBe(false);
   });
 });

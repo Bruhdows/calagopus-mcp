@@ -4,27 +4,26 @@ import type { ToolDef } from './toolgen.js';
 export interface CallResult {
   status: number;
   ok: boolean;
-  /** Parsed JSON, plain text, or a short description for binary/empty bodies. */
   body: unknown;
 }
 
 function buildUrl(config: Config, tool: ToolDef, args: Record<string, any>): string {
-  let p = tool.pathTemplate;
-  const usedQuery = new URLSearchParams();
+  let requestPath = tool.pathTemplate;
+  const query = new URLSearchParams();
   for (const param of tool.params) {
     const value = args[param.name];
     if (param.in === 'path') {
-      p = p.replace(`{${param.name}}`, encodeURIComponent(String(value ?? '')));
+      requestPath = requestPath.replace(`{${param.name}}`, encodeURIComponent(String(value ?? '')));
     } else if (value !== undefined && value !== null) {
       if (Array.isArray(value)) {
-        for (const v of value) usedQuery.append(param.name, String(v));
+        for (const v of value) query.append(param.name, String(v));
       } else {
-        usedQuery.append(param.name, String(value));
+        query.append(param.name, String(value));
       }
     }
   }
-  const qs = usedQuery.toString();
-  return `${config.panelUrl}${p}${qs ? `?${qs}` : ''}`;
+  const queryString = query.toString();
+  return `${config.panelUrl}${requestPath}${queryString ? `?${queryString}` : ''}`;
 }
 
 function buildBody(tool: ToolDef, args: Record<string, any>): { body?: BodyInit; contentType?: string } {
@@ -35,7 +34,6 @@ function buildBody(tool: ToolDef, args: Record<string, any>): { body?: BodyInit;
   if (tool.bodyMode === 'binary') {
     return { body: Buffer.from(String(args.content_base64 ?? ''), 'base64'), contentType: 'application/octet-stream' };
   }
-  // json
   const pathQueryNames = new Set(tool.params.map((p) => p.name));
   if (tool.bodyIsFlatObject) {
     const payload: Record<string, any> = {};
@@ -50,9 +48,7 @@ function buildBody(tool: ToolDef, args: Record<string, any>): { body?: BodyInit;
 
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
-/** Executes one generated REST tool against the panel, retrying on rate-limit/5xx with
- * exponential backoff, and returning the panel's own JSON error body untouched on failure
- * so the caller can surface the real message instead of a generic "request failed". */
+/** Retry reads only. A failed write may already have reached the panel. */
 export async function callPanel(config: Config, tool: ToolDef, args: Record<string, any>): Promise<CallResult> {
   const url = buildUrl(config, tool, args);
   const { body, contentType } = buildBody(tool, args);
@@ -66,21 +62,23 @@ export async function callPanel(config: Config, tool: ToolDef, args: Record<stri
   const isSlow = tool.name.includes('download') || tool.name.includes('upload') || tool.name.includes('compress') || tool.name.includes('backup');
   const timeoutMs = isSlow ? 120_000 : 30_000;
 
+  const maxAttempts = tool.readOnly ? 4 : 1;
   let attempt = 0;
   let lastErr: unknown;
-  while (attempt < 4) {
+  while (attempt < maxAttempts) {
     attempt++;
     try {
       const res = await fetch(url, {
         method: tool.method.toUpperCase(),
         headers,
-        body: body as BodyInit | undefined,
+        body,
         signal: AbortSignal.timeout(timeoutMs),
       });
 
-      if (RETRYABLE_STATUS.has(res.status) && attempt < 4) {
+      if (RETRYABLE_STATUS.has(res.status) && attempt < maxAttempts) {
+        await res.body?.cancel();
         const retryAfter = Number(res.headers.get('retry-after'));
-        const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 2 ** attempt * 250;
+        const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 30_000) : 2 ** attempt * 250;
         await new Promise((r) => setTimeout(r, delay));
         continue;
       }
@@ -96,15 +94,13 @@ export async function callPanel(config: Config, tool: ToolDef, args: Record<stri
       return { status: res.status, ok: res.ok, body: parsedBody };
     } catch (err) {
       lastErr = err;
-      if (attempt >= 4) break;
+      if (attempt >= maxAttempts) break;
       await new Promise((r) => setTimeout(r, 2 ** attempt * 250));
     }
   }
-  throw new Error(`Request to ${url} failed after ${attempt} attempts: ${(lastErr as Error)?.message ?? 'unknown error'}`);
+  throw new Error(`Request to ${url} failed after ${attempt} attempt${attempt === 1 ? '' : 's'}: ${(lastErr as Error)?.message ?? 'unknown error'}`);
 }
 
-/** Extracts a human-readable message from a Calagopus ApiError body ({errors: string[]}),
- * falling back to the raw body for non-standard error shapes. */
 export function extractErrorMessage(body: unknown): string {
   if (body && typeof body === 'object' && Array.isArray((body as any).errors)) {
     return (body as any).errors.join('; ');

@@ -1,170 +1,149 @@
 # calagopus-mcp
 
-An MCP server that exposes a [Calagopus](https://calagopus.com) game-server panel to AI
-agents (Claude Desktop, Claude Code, Cursor, etc.). It covers server management, file
-editing, backups, databases, schedules, subusers, admin operations, and a live console,
-all as MCP tools.
+An [MCP](https://modelcontextprotocol.io) server for the [Calagopus](https://calagopus.com)
+game server panel. It lets MCP clients manage servers, files, backups, databases,
+schedules, subusers, and admin resources using a panel API key.
 
-Every REST tool is generated straight from the panel's own `{PANEL_URL}/openapi.json` at
-startup, nothing is hand-written or guessed. The console is a websocket that the spec
-doesn't describe beyond how to obtain its URL, so that part is reverse-engineered; see
-the Console section below.
+## Features
 
-## Setup
+- Generates API operations from the panel's OpenAPI spec at startup, with a bundled
+  snapshot as a fallback if fetching the spec fails.
+- Advertises common operations as shortcuts, with search, describe, and call tools
+  for the rest of the API.
+- Buffers live console output, filters logs, and waits for matching lines.
+- Supports stdio and local Streamable HTTP connections.
+- Requires explicit confirmation for operations flagged as destructive.
 
-### 1. Create an API key
+## Quick start
 
-In the panel, go to **Account → API Keys** and create a key. Give it whatever scopes you
-want the AI to use: `Server` permissions for the servers it should manage (console,
-files, backups, databases, schedules, subusers, network, startup), plus `Admin`
-permissions only if you also want it managing users, nodes, locations, nests, eggs, or
-roles.
-
-If the key lacks a permission for something you ask the AI to do, the panel returns a
-403/401 and the tool result says so plainly. The server never crashes on missing
-permissions.
-
-### 2. Install
+Requires Node.js 20 or newer and npm. Use a supported Node.js LTS release.
 
 ```bash
-npm install
+git clone https://github.com/Bruhdows/calagopus-mcp.git
+cd calagopus-mcp
+npm ci
 npm run build
+cp .env.example .env
 ```
 
-### 3. Configure
+Set these values in `.env`:
 
-Copy `.env.example` to `.env` (or set the same variables in your MCP client config):
-
-```
-PANEL_URL=http://your-panel.example.com:8000
-PANEL_API_KEY=your-key-here
+```dotenv
+PANEL_URL=https://panel.example.com
+PANEL_API_KEY=your-api-key
 ```
 
-On startup the server calls `GET /api/client/account` with your key and refuses to start
-if it's rejected, so a bad key fails immediately with a clear message instead of failing
-tool-by-tool later.
+Create a personal API key in the panel under Account > API Keys. Give it only the
+permissions needed for your servers. Admin operations need corresponding admin
+permissions. At startup, the server checks the key with `GET /api/client/account`.
 
-### 4. Claude Desktop / Claude Code config
-
-**stdio** (local, most common):
+Run `npm start` for stdio mode, or configure an MCP client to launch it:
 
 ```json
 {
   "mcpServers": {
-    "cal": {
+    "calagopus": {
       "command": "node",
       "args": ["/absolute/path/to/calagopus-mcp/dist/index.js"],
       "env": {
-        "PANEL_URL": "http://your-panel.example.com:8000",
-        "PANEL_API_KEY": "your-key-here"
+        "PANEL_URL": "https://panel.example.com",
+        "PANEL_API_KEY": "your-api-key"
       }
     }
   }
 }
 ```
 
-**Streamable HTTP** (remote): run the server with `MCP_TRANSPORT=http` set (defaults to
-port 8765, override with `MCP_HTTP_PORT`), then point your client at it:
+Environment variables in the client configuration work regardless of its working
+directory. `.env` loads from the process's current working directory.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PANEL_URL` | Required | Panel base URL, without a trailing slash |
+| `PANEL_API_KEY` | Required | Personal panel API key |
+| `MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
+| `MCP_HTTP_PORT` | `8765` | HTTP port, from 1 to 65535 |
+
+For HTTP mode, run:
 
 ```bash
-PANEL_URL=http://your-panel.example.com:8000 PANEL_API_KEY=your-key-here MCP_TRANSPORT=http node dist/index.js
+MCP_TRANSPORT=http npm start
 ```
+
+Connect a Streamable HTTP client to `http://127.0.0.1:8765/mcp`. HTTP binds to
+loopback and validates the Host header. It has no client authentication, so local
+clients share access to the configured API key and console buffers. Remote hosting
+requires authentication and access control outside this server.
+
+## Tools
+
+The bundled spec provides 14 advertised tools. Shortcut availability depends on
+the live panel spec.
+
+| Tools | Purpose |
+| --- | --- |
+| `server_list`, `server_get` | List servers and inspect a server |
+| `power_action` | Start, stop, restart, or kill a server |
+| `files_list`, `files_read`, `files_write` | List, read, or write server files |
+| `console_send_command` | Send a command through the panel's REST API |
+| `panel_search` | Find operations by keyword, with optional `group` and `limit` |
+| `panel_describe` | Get an operation's parameters and confirmation requirements |
+| `panel_call` | Run an operation by name with a `params` object |
+| `console_connect`, `console_disconnect` | Open or close a buffered console connection |
+| `console_tail`, `console_wait_for` | Read recent output or wait for a new matching line |
+
+For operations without a shortcut, use `panel_search`, then `panel_describe`, then
+`panel_call`. For example:
 
 ```json
-{
-  "mcpServers": {
-    "cal": {
-      "url": "http://localhost:8765/mcp"
-    }
-  }
-}
+{"operation": "backups_list", "params": {"server": "<server-id>"}}
 ```
 
-## Tool list
+DELETE operations and selected mutations, including power actions, file writes,
+backup restores, and database password rotation, require `confirm: true`.
+Shortcuts take it as a top-level argument. `panel_call` accepts it inside `params`
+or at the top level. This flag does not replace the panel's permission checks;
+other write operations can also change data.
 
-463 REST tools are generated from the spec (one per operation), plus 3 console tools:
-466 total. Names follow `<group>_<action>` and are sorted so related tools sit together
-in the tool picker. Counts below are from the panel this was built against; your
-panel's exact count may differ slightly by version.
+Console connections keep up to 1,000 lines with ANSI color codes removed.
+`console_tail` defaults to 20 lines, with a maximum of 500. Its optional `filter`
+and `console_wait_for`'s `pattern` use a case-insensitive regex, falling back to a
+substring if the regex is invalid.
 
-| Group | Count | Covers |
-|---|---|---|
-| `server_*` | 25 | list/get/delete servers, server groups, node resource views, settings (rename, timezone, auto-kill/auto-start, install lock/cancel), mounts |
-| `power_*` | 1 | `power_action`, start/stop/restart/kill (destructive) |
-| `console_*` | 6 | `console_send_command`, `console_get_websocket` (raw), `console_connect`, `console_tail`, `console_wait_for`, `console_disconnect` |
-| `files_*` | 23 | list, read, write, rename, delete, compress/decompress, search, upload/download URLs, revisions, pull-from-URL, sqlite queries |
-| `backups_*` | 16 | list/create/get/delete, download, restore, backup groups |
-| `databases_*` | 60 | databases, database instances, rotate password, the SQL row/table/schema explorer |
-| `schedules_*` | 17 | schedules and their steps: list/create/update/delete, trigger, abort, duplicate |
-| `subusers_*` | 4 | list/add/update permissions/remove |
-| `network_*` | 4 | allocations: list/assign/unassign/update (set primary etc.) |
-| `startup_*` | 4 | startup command, docker image, startup variables |
-| `account_*` | 38 | your own account: API keys, SSH/security keys, sessions, 2FA, OAuth links, command snippets |
-| `admin_users_*` | 14 | admin user management |
-| `admin_nodes_*` | 45 | nodes, node config, allocations, mounts, backups |
-| `admin_locations_*` | 13 | locations |
-| `admin_nests_*` | 30 | nests and eggs |
-| `admin_servers_*` | 25 | admin-scope server management |
-| `admin_database_*` | 34 | database hosts, database agent hosts/templates |
-| `admin_egg_*` | 15 | egg configurations, egg repositories |
-| `admin_roles_*` | 7 | roles |
-| `admin_system_*` | 31 | system settings, backup policies, debug, email templates |
-| `admin_*` (rest) | ~50 | activity, announcements, assets, extensions, mounts, oauth providers, stats |
+`console_wait_for` only checks lines received after the call. Connect before
+waiting. It defaults to a 90-second timeout, capped at 110 seconds, and returns
+`matched: false` if no match arrives. The console websocket protocol is not
+specified by OpenAPI and may vary between panel versions.
 
-Run `node dist/index.js` once (with valid env vars) and check its stderr, or call
-`tools/list` from any MCP client, for the exact live list against your panel.
-
-### Destructive tools
-
-Every `DELETE` operation, plus power actions, backup restores, and the SQL explorer's
-row/table delete operations, are annotated `destructiveHint: true` and their input
-schema requires `confirm: true`. Calling them without it returns a plain refusal message
-instead of making the change. This covers file delete, file overwrite (`files_write`),
-server/backup/database/subuser/schedule/allocation delete, backup restore, and power
-kill.
-
-### Token efficiency
-
-- `console_tail` defaults to the last 20 lines, and takes an optional `filter` (regex if
-  it parses as one, else a case-insensitive substring match) so you can grep a server's
-  log for `"error"` or similar without pulling the whole buffer.
-- Console output has ANSI color codes stripped before buffering.
-- All panel JSON responses are returned compact, no pretty-print indentation.
-- Any single tool result over ~20,000 characters is truncated with a note. Use the
-  panel's own pagination (`page`/`per_page`), a narrower `directory`/`file` path, or a
-  smaller `lines`/`filter` instead of reading everything at once.
-
-## Console
-
-The live console is a websocket, gated by `control.console` (send) and
-`control.read-console` (read) permissions, with power actions gated by `control.start`,
-`control.restart`, and `control.stop`. Three tools drive it:
-
-- `console_connect` negotiates and opens the websocket for a server, buffering its
-  output in-process (up to 1000 lines).
-- `console_tail` reads from that buffer (`lines`, `filter`).
-- `console_wait_for` blocks until a line matching `pattern` arrives or `timeout_seconds`
-  (default 90, max 110 — MCP clients cut calls at about two minutes) passes. Only lines
-  newer than the call count, so `power_action restart` followed by
-  `console_wait_for(pattern: "Done \\(|Failed to enable")` is a proper boot check.
-  `matched: false` means timeout, not success.
-- `console_disconnect` closes it.
-
-Commands are sent over plain REST (`console_send_command`, i.e. `POST .../command`), not
-over the socket. The output then shows up in the buffer.
-
-The frame format itself was found by connecting to a live panel, since the OpenAPI spec
-only describes `GET .../websocket` (returns a one-time `{token, url}`). It's
-`{event, args}` frames: `auth` gets `auth success`, `send logs` gets a burst of
-`console output`, plus unprompted `status`/`stats` pushes.
+Tool results are truncated after 20,000 characters. Use panel pagination, narrower
+file paths, or console filters for large responses. Failed reads are retried up
+to three times; writes are not retried because the panel may already have applied
+them.
 
 ## Development
 
 ```bash
-npm test        # vitest: tool generation, destructive-confirm gating, HTTP client behavior
-npm run dev      # run against ts-node/tsx without building
+npm test          # Unit tests and MCP routing tests
+npm run build     # Type-check and compile to dist/
+npm run dev       # Run TypeScript directly with tsx
+npm pack --dry-run # Check the npm package contents
 ```
 
-`openapi.snapshot.json` is a spec snapshot taken from the panel this was built against.
-`loadOpenApiSpec` fetches the live spec from `PANEL_URL` at startup and only falls back
-to the snapshot if the panel is unreachable.
+Source lives in `src/`, tests in `test/`. `toolgen.ts` generates operation names
+and schemas, `catalog.ts` handles discovery, `client.ts` calls the panel, and
+`console.ts` handles websocket output. `server.ts` registers and routes MCP tools.
+
+Tests use the bundled `openapi.snapshot.json`, mocked panel requests, and local
+transports. They do not require panel credentials. To update the snapshot, fetch
+`/openapi.json` from a compatible panel and remove deployment-specific addresses
+or credentials before committing it. Avoid committing `.env` or real API keys.
+
+For contributions, keep changes focused and run the tests and build before
+opening a pull request. Include reproduction steps for bug reports and describe
+any panel-version requirements.
+
+## License
+
+[MIT](LICENSE), copyright Olivier Piasecki.

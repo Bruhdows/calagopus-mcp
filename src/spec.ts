@@ -21,8 +21,6 @@ export interface OpenApiSpec {
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
-/** Fetches {panelUrl}/openapi.json. Falls back to the bundled snapshot taken at build time
- * if the panel is unreachable (e.g. running offline against a recorded spec for tests). */
 export async function loadOpenApiSpec(panelUrl: string): Promise<OpenApiSpec> {
   const url = `${panelUrl}/openapi.json`;
   try {
@@ -43,7 +41,6 @@ export async function loadOpenApiSpec(panelUrl: string): Promise<OpenApiSpec> {
 
 function bundledSnapshotPath(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  // dist/spec.js -> ../openapi.snapshot.json ; src/spec.ts (tsx dev) -> ../openapi.snapshot.json
   return path.join(here, '..', 'openapi.snapshot.json');
 }
 

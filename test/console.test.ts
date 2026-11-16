@@ -1,5 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { filterLines, tailConsole, waitForLine } from '../src/console.js';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import WebSocket, { WebSocketServer } from 'ws';
+import type { Config } from '../src/config.js';
+import { connectConsole, disconnectConsole, filterLines, tailConsole, waitForLine } from '../src/console.js';
+
+const config: Config = { panelUrl: 'https://panel.test', apiKey: 'test-key', transport: 'stdio', httpPort: 0 };
 
 describe('filterLines', () => {
   const lines = ['[INFO] server started', '[ERROR] boom', '[WARN] low memory', '[INFO] player joined'];
@@ -35,5 +39,57 @@ describe('waitForLine', () => {
     const r = await waitForLine('unknown-server-id', 'Done', 5);
     expect(r.connected).toBe(false);
     expect(r.matched).toBe(false);
+  });
+});
+
+// Use a local websocket to exercise log eviction and authentication cleanup.
+describe('console connections', () => {
+  let socketServer: WebSocketServer;
+  let peer: WebSocket;
+
+  beforeEach(async () => {
+    socketServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await new Promise<void>((resolve) => socketServer.once('listening', resolve));
+    const address = socketServer.address();
+    if (typeof address === 'string') throw new Error('Expected a TCP listener');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      token: 'test-token', url: `ws://127.0.0.1:${address.port}`,
+    }), { headers: { 'content-type': 'application/json' } })));
+  });
+
+  afterEach(async () => {
+    disconnectConsole('test-server');
+    for (const socket of socketServer.clients) socket.terminate();
+    await new Promise<void>((resolve) => socketServer.close(() => resolve()));
+    vi.unstubAllGlobals();
+  });
+
+  it('matches newly received lines after the buffer has filled', async () => {
+    socketServer.on('connection', (socket) => {
+      peer = socket;
+      socket.on('message', (data) => {
+        const message = JSON.parse(data.toString());
+        if (message.event === 'auth') socket.send(JSON.stringify({ event: 'auth success', args: [] }));
+        if (message.event === 'send logs') {
+          for (let i = 0; i < 1000; i++) socket.send(JSON.stringify({ event: 'console output', args: [`old ${i}`] }));
+        }
+      });
+    });
+    await connectConsole(config, 'test-server');
+    await vi.waitFor(() => expect(tailConsole('test-server', 1000).lines.length).toBe(1000));
+    const waiting = waitForLine('test-server', 'new output', 2);
+    peer.send(JSON.stringify({ event: 'console output', args: ['\u001b[32mnew output\u001b[0m'] }));
+    const result = await waiting;
+    expect(result.matched).toBe(true);
+    expect(result.line).toBe('new output');
+  });
+
+  it('closes and removes a connection when authentication fails', async () => {
+    socketServer.on('connection', (socket) => {
+      socket.on('message', () => socket.send(JSON.stringify({ event: 'error', args: ['invalid token'] })));
+    });
+    await expect(connectConsole(config, 'test-server')).rejects.toThrow('invalid token');
+    expect(disconnectConsole('test-server')).toBe(false);
+    await vi.waitFor(() => expect(socketServer.clients.size).toBe(0));
   });
 });

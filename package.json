@@ -1,7 +1,7 @@
 {
   "name": "calagopus-mcp",
-  "version": "0.1.0",
-  "description": "MCP server exposing the Calagopus game panel API (servers, files, backups, console, admin) to AI agents",
+  "version": "0.2.0",
+  "description": "MCP server for the Calagopus game server panel API",
   "type": "module",
   "bin": {
     "calagopus-mcp": "./bin/calagopus-mcp.js"
@@ -16,10 +16,11 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepack": "npm run build"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "keywords": [
     "mcp",
@@ -30,10 +31,10 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "dotenv": "^16.4.5",
-    "express": "^4.21.1",
-    "ws": "^8.18.0"
+    "express": "^4.22.3",
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/express": "^4.17.21",
@@ -42,5 +43,14 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"
-  }
+  },
+  "author": "Olivier Piasecki",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Bruhdows/calagopus-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Bruhdows/calagopus-mcp/issues"
+  },
+  "homepage": "https://github.com/Bruhdows/calagopus-mcp#readme"
 }

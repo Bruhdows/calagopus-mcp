@@ -106,3 +106,23 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage({ weird: true })).toBe('{"weird":true}');
   });
 });
+
+describe('write failures', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('does not retry a write after a gateway error', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('bad gateway', { status: 502 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await callPanel(config, makeTool({ method: 'post', readOnly: false }), { server: 's1' });
+    expect(result.status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a write after a network failure', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('connection reset'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(callPanel(config, makeTool({ method: 'post', readOnly: false }), { server: 's1' }))
+      .rejects.toThrow('failed after 1 attempt');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

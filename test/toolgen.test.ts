@@ -59,8 +59,6 @@ describe('generateTools', () => {
   });
 
   it('name-override destructive tools stay flagged even when their generated name has no delete/kill/restore word', () => {
-    // e.g. rotating a database password invalidates the old one — worth a confirm gate,
-    // but its name doesn't match the generic destructive-word regex.
     const t = tools.find((t) => t.name === 'databases_rotate_password_create');
     expect(t?.destructive).toBe(true);
   });
@@ -73,8 +71,8 @@ describe('generateTools', () => {
 
   it('flattens the JSON request body object into the tool input alongside path/query params', () => {
     const t = tools.find((t) => t.name === 'backups_create')!;
-    expect(t.inputSchema.properties.server).toBeDefined(); // path param
-    expect(t.inputSchema.properties.ignored_files).toBeDefined(); // body field
+    expect(t.inputSchema.properties.server).toBeDefined();
+    expect(t.inputSchema.properties.ignored_files).toBeDefined();
   });
 
   it('handles text/plain request bodies as a "content" string field', () => {

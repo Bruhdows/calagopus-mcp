@@ -32,7 +32,7 @@ async function main() {
   console.error(`[calagopus-mcp] Generated ${toolCount} tools from ${spec.info?.title ?? 'panel'} v${spec.info?.version ?? '?'}`);
 
   if (config.transport === 'http') {
-    await serveHttp(server, config.httpPort);
+    await serveHttp(() => buildServer(config, spec).server, config.httpPort);
   } else {
     const transport = new StdioServerTransport();
     await server.connect(transport);

@@ -15,6 +15,11 @@ function rewriteAndCollect(
   if (schema && typeof schema === 'object') {
     if (typeof schema.$ref === 'string' && schema.$ref.startsWith(REF_PREFIX)) {
       const name = schema.$ref.slice(REF_PREFIX.length);
+      // Some panel versions reference definitions absent from their own spec.
+      if (!Object.hasOwn(allDefs, name)) {
+        const { $ref, ...constraints } = schema;
+        return rewriteAndCollect(constraints, allDefs, collected, inProgress);
+      }
       if (inProgress.has(name)) {
         return { type: 'object' };
       }

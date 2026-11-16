@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { generateTools } from '../src/toolgen.js';
 import type { OpenApiSpec } from '../src/spec.js';
 
@@ -19,6 +20,26 @@ describe('generateTools', () => {
     }
     expect(tools.length).toBe(expected);
     expect(tools.length).toBeGreaterThan(400);
+  });
+
+  it('produces compilable schemas for every bundled operation', () => {
+    const validator = new AjvJsonSchemaValidator();
+    for (const tool of tools) {
+      expect(() => validator.getValidator(tool.inputSchema), tool.name).not.toThrow();
+    }
+  });
+
+  it('preserves constraints next to an unresolved schema reference', () => {
+    const incompleteSpec: OpenApiSpec = {
+      openapi: '3.1.0', info: { title: 'Test', version: '1' },
+      paths: { '/api/client/account': { get: { parameters: [
+        { name: 'value', in: 'query', required: true, schema: { $ref: '#/components/schemas/Missing', type: 'string' } },
+      ] } } },
+    };
+    const tool = generateTools(incompleteSpec)[0];
+    const validate = new AjvJsonSchemaValidator().getValidator(tool.inputSchema);
+    expect(validate({ value: 42 }).valid).toBe(false);
+    expect(validate({ value: 'valid' }).valid).toBe(true);
   });
 
   it('produces globally unique tool names', () => {

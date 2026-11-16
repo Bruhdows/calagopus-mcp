@@ -1,3 +1,5 @@
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
+import type { JsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/types.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Config } from './config.js';
@@ -127,12 +129,21 @@ function textResult(text: string, isError = false) {
   return { content: [{ type: 'text' as const, text }], isError };
 }
 
-async function runPanelOperation(config: Config, tool: ToolDef, args: Record<string, any>) {
+async function runPanelOperation(
+  config: Config,
+  tool: ToolDef,
+  args: Record<string, unknown>,
+  validate: JsonSchemaValidator<unknown>,
+) {
   if (tool.destructive && args.confirm !== true) {
     return textResult(
       `Refusing to run destructive operation '${tool.name}' without confirm:true. Re-call with confirm:true (inside params for panel_call) to proceed.`,
       true,
     );
+  }
+  const validation = validate(args);
+  if (!validation.valid) {
+    return textResult(`Invalid arguments for '${tool.name}': ${validation.errorMessage}`, true);
   }
   const result = await callPanel(config, tool, args);
   if (!result.ok) {
@@ -150,6 +161,16 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
   const registry = generateTools(spec);
   const toolsByName = new Map<string, ToolDef>(registry.map((t) => [t.name, t]));
   const shortcuts = shortcutTools(toolsByName);
+  const validator = new AjvJsonSchemaValidator();
+  const operationValidators = new Map<string, JsonSchemaValidator<unknown>>();
+  const getOperationValidator = (tool: ToolDef) => {
+    let validate = operationValidators.get(tool.name);
+    if (!validate) {
+      validate = validator.getValidator(tool.inputSchema);
+      operationValidators.set(tool.name, validate);
+    }
+    return validate;
+  };
 
   const listedTools = [
     ...shortcuts.map((t) => ({
@@ -178,6 +199,10 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
     })),
   ];
 
+  const inputValidators = new Map<string, JsonSchemaValidator<unknown>>(
+    [...PANEL_TOOLS, ...CONSOLE_TOOLS].map((tool) => [tool.name, validator.getValidator(tool.inputSchema)]),
+  );
+
   const server = new Server(
     { name: 'calagopus-mcp', version: '0.2.0' },
     { capabilities: { tools: {} } },
@@ -190,6 +215,10 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
     const args = (rawArgs ?? {}) as Record<string, any>;
 
     try {
+      const validation = inputValidators.get(name)?.(args);
+      if (validation && !validation.valid) {
+        return textResult(`Invalid arguments for '${name}': ${validation.errorMessage}`, true);
+      }
       if (name === 'console_connect') {
         const r = await connectConsole(config, args.server);
         return textResult(r.alreadyConnected ? 'Already connected.' : 'Connected and buffering console output.');
@@ -256,12 +285,12 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
           );
         }
         const params = (args.params ?? {}) as Record<string, any>;
-        return await runPanelOperation(config, tool, { ...params, ...(args.confirm === true ? { confirm: true } : {}) });
+        return await runPanelOperation(config, tool, { ...params, ...(args.confirm === true ? { confirm: true } : {}) }, getOperationValidator(tool));
       }
 
       const shortcut = toolsByName.get(name);
       if (shortcut && shortcuts.some((s) => s.name === name)) {
-        return await runPanelOperation(config, shortcut, args);
+        return await runPanelOperation(config, shortcut, args, getOperationValidator(shortcut));
       }
 
       return textResult(`Unknown tool: ${name}. Use panel_search to find panel operations.`, true);

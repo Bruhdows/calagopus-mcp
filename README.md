@@ -16,7 +16,7 @@ schedules, subusers, and admin resources using a panel API key.
 
 ## Quick start
 
-Requires Node.js 20 or newer and npm. Use a supported Node.js LTS release.
+Requires Node.js 20.19+, 22.12+, or 24+ and npm. Use a supported LTS release.
 
 ```bash
 git clone https://github.com/Bruhdows/calagopus-mcp.git
@@ -98,8 +98,21 @@ For operations without a shortcut, use `panel_search`, then `panel_describe`, th
 `panel_call`. For example:
 
 ```json
-{"operation": "backups_list", "params": {"server": "<server-id>"}}
+{
+  "operation": "backups_list",
+  "params": {
+    "server": "<server-id>",
+    "page": 1,
+    "per_page": 10,
+    "ungrouped": false
+  }
+}
 ```
+
+Arguments are validated against the generated schema before contacting the panel.
+Use `panel_describe` for the required fields, including pagination and filter flags.
+The server rejects invalid UUIDs, enum values, and argument types without coercion.
+Fields whose definitions are missing from the panel spec remain unconstrained.
 
 DELETE operations and selected mutations, including power actions, file writes,
 backup restores, and database password rotation, require `confirm: true`.
@@ -116,6 +129,14 @@ substring if the regex is invalid.
 waiting. It defaults to a 90-second timeout, capped at 110 seconds, and returns
 `matched: false` if no match arrives. The console websocket protocol is not
 specified by OpenAPI and may vary between panel versions.
+
+Unexpected disconnects and token expiry trigger a new token negotiation, with up
+to five consecutive retries at 1, 2, 4, 8, and 16 seconds. Successful authentication
+resets the retry count. Buffered output survives reconnection, but the panel may
+replay recent logs. After retries stop, call `console_connect` to try again.
+`console_disconnect` cancels pending retries. Connections and their buffers expire
+after 15 minutes without a connect, tail, or wait call. Incoming logs do not extend
+that deadline; an active wait keeps the connection alive.
 
 Tool results are truncated after 20,000 characters. Use panel pagination, narrower
 file paths, or console filters for large responses. Failed reads are retried up

@@ -8,6 +8,7 @@ import { generateTools, type ToolDef } from './toolgen.js';
 import { callPanel, extractErrorMessage } from './client.js';
 import { connectConsole, disconnectConsole, tailConsole, waitForLine } from './console.js';
 import { describeOperation, searchOperations, shortcutTools, suggestOperations } from './catalog.js';
+import { callWorkflow, workflowEnabled, workflowTools } from './workflowTools.js';
 
 // Advertise shortcuts and discovery tools to keep tools/list small.
 
@@ -197,6 +198,7 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
       ...t,
       annotations: { readOnlyHint: t.name === 'console_tail' || t.name === 'console_wait_for', destructiveHint: false, idempotentHint: false, openWorldHint: false },
     })),
+    ...workflowTools.filter(tool => workflowEnabled(config, tool.name)),
   ];
 
   const inputValidators = new Map<string, JsonSchemaValidator<unknown>>(
@@ -210,11 +212,15 @@ export function buildServer(config: Config, spec: OpenApiSpec): { server: Server
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listedTools }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const { name, arguments: rawArgs } = req.params;
     const args = (rawArgs ?? {}) as Record<string, any>;
 
     try {
+      if (workflowTools.some((tool) => tool.name === name)) {
+        const { data, isError } = await callWorkflow(config, toolsByName, name, args, signal);
+        return { ...textResult(JSON.stringify(data), isError), structuredContent: data };
+      }
       const validation = inputValidators.get(name)?.(args);
       if (validation && !validation.valid) {
         return textResult(`Invalid arguments for '${name}': ${validation.errorMessage}`, true);

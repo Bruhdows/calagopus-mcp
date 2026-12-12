@@ -49,16 +49,24 @@ function scheduleReconnect(config: Config, serverId: string, conn: ConsoleConnec
   conn.reconnectTimer.unref();
 }
 
-async function openSocket(config: Config, serverId: string, conn: ConsoleConnection): Promise<void> {
-  const controller = conn.controller = new AbortController();
+export async function getConsoleCredentials(
+  config: Config,
+  serverId: string,
+  signal: AbortSignal,
+): Promise<{ token: string; url: string }> {
   const res = await fetch(`${config.panelUrl}/api/client/servers/${encodeURIComponent(serverId)}/websocket`, {
     headers: { Authorization: `Bearer ${config.apiKey}`, Accept: 'application/json' },
-    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
   });
   if (!res.ok) {
     throw new Error(`Failed to negotiate console websocket (HTTP ${res.status}): ${await res.text()}`);
   }
-  const { token, url } = (await res.json()) as { token: string; url: string };
+  return await res.json() as { token: string; url: string };
+}
+
+async function openSocket(config: Config, serverId: string, conn: ConsoleConnection): Promise<void> {
+  const controller = conn.controller = new AbortController();
+  const { token, url } = await getConsoleCredentials(config, serverId, controller.signal);
   if (conn.stopped) throw new Error('Console connection was disconnected');
 
   conn.ws?.terminate();

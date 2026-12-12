@@ -1,3 +1,4 @@
+import { setTimeout as waitBeforeRetry } from 'node:timers/promises';
 import type { Config } from './config.js';
 import type { ToolDef } from './toolgen.js';
 
@@ -49,7 +50,12 @@ function buildBody(tool: ToolDef, args: Record<string, any>): { body?: BodyInit;
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
 /** Retry reads only. A failed write may already have reached the panel. */
-export async function callPanel(config: Config, tool: ToolDef, args: Record<string, any>): Promise<CallResult> {
+export async function callPanel(
+  config: Config,
+  tool: ToolDef,
+  args: Record<string, any>,
+  { signal, redirect }: { signal?: AbortSignal; redirect?: RequestRedirect } = {},
+): Promise<CallResult> {
   const url = buildUrl(config, tool, args);
   const { body, contentType } = buildBody(tool, args);
 
@@ -66,20 +72,23 @@ export async function callPanel(config: Config, tool: ToolDef, args: Record<stri
   let attempt = 0;
   let lastErr: unknown;
   while (attempt < maxAttempts) {
+    signal?.throwIfAborted();
     attempt++;
     try {
+      const deadline = AbortSignal.timeout(timeoutMs);
       const res = await fetch(url, {
         method: tool.method.toUpperCase(),
         headers,
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+        redirect,
       });
 
       if (RETRYABLE_STATUS.has(res.status) && attempt < maxAttempts) {
         await res.body?.cancel();
         const retryAfter = Number(res.headers.get('retry-after'));
         const delay = Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 30_000) : 2 ** attempt * 250;
-        await new Promise((r) => setTimeout(r, delay));
+        await waitBeforeRetry(delay, undefined, { signal });
         continue;
       }
 
@@ -93,9 +102,10 @@ export async function callPanel(config: Config, tool: ToolDef, args: Record<stri
       }
       return { status: res.status, ok: res.ok, body: parsedBody };
     } catch (err) {
+      signal?.throwIfAborted();
       lastErr = err;
       if (attempt >= maxAttempts) break;
-      await new Promise((r) => setTimeout(r, 2 ** attempt * 250));
+      await waitBeforeRetry(2 ** attempt * 250, undefined, { signal });
     }
   }
   throw new Error(`Request to ${url} failed after ${attempt} attempt${attempt === 1 ? '' : 's'}: ${(lastErr as Error)?.message ?? 'unknown error'}`);

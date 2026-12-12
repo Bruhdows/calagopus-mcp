@@ -12,8 +12,8 @@ const spec: OpenApiSpec = JSON.parse(
 );
 const config: Config = { panelUrl: 'http://panel.test', apiKey: 'test-key', transport: 'stdio', httpPort: 0 };
 
-async function connectedClient(apiSpec = spec) {
-  const { server } = buildServer(config, apiSpec);
+async function connectedClient(apiSpec = spec, settings = config) {
+  const { server } = buildServer(settings, apiSpec);
   const client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
   const [clientT, serverT] = InMemoryTransport.createLinkedPair();
   await server.connect(serverT);
@@ -26,6 +26,25 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe('server tools/list', () => {
+  it('only advertises configured local workflows on stdio', async () => {
+    for (const transport of ['stdio', 'http'] as const) {
+      const client = await connectedClient(spec, {
+        ...config, transport, uploadDir: path.resolve('outbox'), uploadOrigin: 'https://node.test',
+        pullDir: path.resolve('inbox'), mountDir: path.resolve('mounts'), sshHosts: '{}',
+      });
+      try {
+        const { tools } = await client.listTools();
+        for (const name of ['files_upload', 'files_pull', 'files_sync', 'files_diff', 'deploy', 'files_sshfs']) {
+          const supported = name !== 'files_sshfs' || process.platform === 'linux';
+          expect(tools.some(tool => tool.name === name)).toBe(transport === 'stdio' && supported);
+        }
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
+
   it('advertises ~14 tools, not 460+', async () => {
     const client = await connectedClient();
     const { tools } = await client.listTools();
@@ -37,6 +56,7 @@ describe('server tools/list', () => {
     expect(names).toContain('panel_call');
     expect(names).toContain('server_list');
     expect(names).toContain('console_tail');
+    expect(names).not.toContain('files_upload');
     expect(names).not.toContain('backups_restore_create');
     expect(names).not.toContain('admin_nodes_list');
   });

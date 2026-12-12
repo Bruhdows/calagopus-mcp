@@ -10,6 +10,7 @@
   "files": [
     "dist",
     "bin",
+    "docs/minecraft-workflow.md",
     "openapi.snapshot.json"
   ],
   "scripts": {

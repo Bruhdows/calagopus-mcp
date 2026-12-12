@@ -21,13 +21,15 @@ export interface OpenApiSpec {
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
 
-export async function loadOpenApiSpec(panelUrl: string): Promise<OpenApiSpec> {
+export async function loadOpenApiSpec(panelUrl: string, signal?: AbortSignal): Promise<OpenApiSpec> {
   const url = `${panelUrl}/openapi.json`;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    const deadline = AbortSignal.timeout(15_000);
+    const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return (await res.json()) as OpenApiSpec;
   } catch (err) {
+    signal?.throwIfAborted();
     const snapshotPath = bundledSnapshotPath();
     if (fs.existsSync(snapshotPath)) {
       console.error(

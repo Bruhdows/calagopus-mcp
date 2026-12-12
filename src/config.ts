@@ -5,14 +5,18 @@ export interface Config {
   apiKey: string;
   transport: 'stdio' | 'http';
   httpPort: number;
+  mountDir?: string;
+  sshHosts?: string;
+  pullDir?: string;
+  uploadDir?: string;
+  uploadOrigin?: string;
+  allowPrivateHttp?: boolean;
 }
 
 function required(name: string): string {
   const value = process.env[name];
   if (!value || !value.trim()) {
-    console.error(`[calagopus-mcp] Missing required environment variable: ${name}`);
-    console.error(`[calagopus-mcp] Set it in your MCP client config env block, or in a .env file.`);
-    process.exit(1);
+    throw new Error(`Missing required environment variable: ${name}. Set it in your MCP client config env block or in a .env file.`);
   }
   return value.trim();
 }
@@ -32,5 +36,13 @@ export function loadConfig(): Config {
   if (!Number.isInteger(httpPort) || httpPort < 1 || httpPort > 65535) {
     throw new Error('MCP_HTTP_PORT must be an integer between 1 and 65535');
   }
-  return { panelUrl, apiKey, transport, httpPort };
+  return {
+    panelUrl, apiKey, transport, httpPort,
+    mountDir: process.env.MCP_MOUNT_DIR,
+    sshHosts: process.env.MCP_SSH_HOSTS,
+    pullDir: process.env.MCP_PULL_DIR,
+    uploadDir: process.env.MCP_UPLOAD_DIR,
+    allowPrivateHttp: process.env.MCP_ALLOW_PRIVATE_HTTP === 'true',
+    uploadOrigin: process.env.MCP_UPLOAD_ORIGIN?.replace(/\/$/, ''),
+  };
 }
